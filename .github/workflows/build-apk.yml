@@ -1,4 +1,4 @@
-name: Build Android APK & Release
+name: Build Signed Android APK & Release
 
 on:
   push:
@@ -38,7 +38,10 @@ jobs:
       - name: Add Android platform
         run: npx cap add android
 
-      - name: Configure Android permissions and light status bar
+      - name: Configure Android permissions, light status bar, and fixed release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q "android.permission.VIBRATE" "$MANIFEST"; then
@@ -49,30 +52,41 @@ jobs:
             sed -i 's|<style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">|<style name="AppTheme.NoActionBar" parent="Theme.AppCompat.Light.NoActionBar">\n        <item name="android:statusBarColor">#F5F7FB</item>\n        <item name="android:windowLightStatusBar">true</item>|' "$STYLES"
           fi
 
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.p12
+          python3 scripts/patch-android-signing.py
+
       - name: Sync Capacitor Android
         run: npx cap sync android
 
-      - name: Build Android Debug APK
+      - name: Build Signed Release APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
-      - name: Prepare APK artifact
+      - name: Verify APK signature & prepare artifact
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk math-practice-v0.2.0.apk
-          ls -lh math-practice-v0.2.0.apk
+          VERSION=$(node -p "require('./package.json').version")
+          APK_OUT="math-practice-v${VERSION}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK_OUT"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK_OUT"
+          ls -lh "$APK_OUT"
+          echo "APK_OUT=$APK_OUT" >> "$GITHUB_ENV"
+          echo "APP_VERSION=v${VERSION}" >> "$GITHUB_ENV"
 
-      - name: Publish GitHub Release with APK
+      - name: Publish GitHub Release with Signed APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.0
-          name: 高三数学刷题 App v0.2.0 (UI 重构 + 纸感压感手写)
+          tag_name: ${{ env.APP_VERSION }}
+          name: 高三数学刷题 App ${{ env.APP_VERSION }} (固定签名正式版)
           body: |
-            全面重构 UI 与交互体验：
-            - 参考 Duolingo / Brilliant 设计语言：亮色纸感主题、3D 按压反馈按钮、底部弹起判分抽屉、连对彩带特效与答错震颤动效
-            - 接入 perfect-freehand 压感墨迹引擎 + GoodNotes 风格点阵草稿纸与悬浮笔刷工具栏
-            - 速刷模式升级为跟手拖拽上滑切题 + 顶部进度条；深练模式升级为可折叠题干 + 全屏纸面演算区 + 底部悬浮工具栏
-            - 适配原生 Android 浅色状态栏
-          files: math-practice-v0.2.0.apk
+            已切换为固定签名证书（存放在仓库 Actions Secrets）并构建 Release 正式签名包：
+            - 后续所有版本均使用同一证书签名，且 `versionCode` 自动递增，支持保留本机数据直接覆盖升级。
+            - 若手机上安装过早期 `v0.1.0` / `v0.2.0` 测试包，本次需先卸载旧包再安装 `v0.2.1`；从 `v0.2.1` 起永久支持直接覆盖安装。
+          files: ${{ env.APK_OUT }}
           make_latest: true
