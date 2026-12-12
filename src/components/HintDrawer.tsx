@@ -1,4 +1,5 @@
 import React from 'react';
+import { Lightbulb, X } from 'lucide-react';
 import { MathText } from './MathText';
 
 const LAYER_LABELS = [
@@ -7,46 +8,63 @@ const LAYER_LABELS = [
   '第 3 层 · 完整解析'
 ];
 
-interface HintDrawerProps {
+interface HintSheetProps {
+  open: boolean;
   hints: [string, string, string];
-  unlockedCount: number; // 0 - 3
+  unlockedCount: number;
   onUnlockNext: () => void;
+  onClose: () => void;
 }
 
-export const HintDrawer: React.FC<HintDrawerProps> = ({
+export const HintSheet: React.FC<HintSheetProps> = ({
+  open,
   hints,
   unlockedCount,
-  onUnlockNext
+  onUnlockNext,
+  onClose
 }) => {
-  return (
-    <div className="hint-drawer">
-      <div className="hint-header">
-        <span className="hint-title">分层提示（已看 {unlockedCount} / 3）</span>
-        {unlockedCount < 3 && (
-          <button
-            type="button"
-            className="chip-btn active"
-            onClick={onUnlockNext}
-          >
-            {unlockedCount === 0
-              ? '看第 1 层提示'
-              : `展开第 ${unlockedCount + 1} 层`}
-          </button>
-        )}
-      </div>
+  if (!open) return null;
 
-      {unlockedCount > 0 && (
-        <div className="hint-list">
-          {hints.slice(0, unlockedCount).map((hint, idx) => (
-            <div key={idx} className="hint-item">
-              <div className="hint-layer-tag">{LAYER_LABELS[idx]}</div>
-              <div className="hint-body">
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="bottom-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-handle" />
+        <div className="sheet-title-row">
+          <h3 className="sheet-title">
+            <Lightbulb size={18} color="#f59e0b" />
+            分层提示（{unlockedCount} / 3）
+          </h3>
+          <button type="button" className="sheet-close-btn" onClick={onClose} aria-label="关闭">
+            <X size={18} />
+          </button>
+        </div>
+
+        {unlockedCount === 0 ? (
+          <p className="helper-note">
+            卡住时逐层解锁：先看方向，再看关键步骤，最后看完整解析。
+          </p>
+        ) : (
+          hints.slice(0, unlockedCount).map((hint, idx) => (
+            <div key={idx} className="hint-card-item">
+              <div className="hint-step-label">{LAYER_LABELS[idx]}</div>
+              <div className="hint-step-body">
                 <MathText text={hint} />
               </div>
             </div>
-          ))}
-        </div>
-      )}
+          ))
+        )}
+
+        {unlockedCount < 3 ? (
+          <button type="button" className="btn-3d amber full" onClick={onUnlockNext}>
+            <Lightbulb size={17} />
+            {unlockedCount === 0 ? '解锁第 1 层：方向思路' : `解锁第 ${unlockedCount + 1} 层`}
+          </button>
+        ) : (
+          <button type="button" className="btn-3d neutral full" onClick={onClose}>
+            收起解析，继续作答
+          </button>
+        )}
+      </div>
     </div>
   );
 };

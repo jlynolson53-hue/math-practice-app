@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ChevronUp, Lightbulb, Sparkles } from 'lucide-react';
 import type { AppSettings, AttemptRecord, GradeResult, Question } from '../types/question';
 import { MathFormula, MathText } from '../components/MathText';
 import { HandwritingCanvas, type HandwritingCanvasHandle } from '../components/HandwritingCanvas';
-import { RecognitionConfirm } from '../components/RecognitionConfirm';
-import { HintDrawer } from '../components/HintDrawer';
+import { RecognitionSheet } from '../components/RecognitionConfirm';
+import { HintSheet } from '../components/HintDrawer';
+import { FeedbackSheet } from '../components/FeedbackSheet';
 import { gradeMathAnswer, recognizeHandwriting } from '../services/aiService';
 
 interface FastModeProps {
@@ -22,13 +24,21 @@ export const FastMode: React.FC<FastModeProps> = ({
   onElapsedChange
 }) => {
   const [index, setIndex] = useState(0);
+  const [cardKey, setCardKey] = useState(0);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [hintsUsed, setHintsUsed] = useState(0);
+  const [hintOpen, setHintOpen] = useState(false);
   const [hasStrokes, setHasStrokes] = useState(false);
 
-  // Handwriting OCR + Grading state
+  // Real finger-following vertical swipe drag
+  const [dragY, setDragY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [shakeWrong, setShakeWrong] = useState(false);
+
+  // Handwriting OCR + Grading
   const [recognizing, setRecognizing] = useState(false);
   const [recognizedLatex, setRecognizedLatex] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [ocrLatencyMs, setOcrLatencyMs] = useState<number | undefined>(undefined);
   const [grading, setGrading] = useState(false);
   const [gradeResult, setGradeResult] = useState<GradeResult | null>(null);
@@ -36,7 +46,7 @@ export const FastMode: React.FC<FastModeProps> = ({
   const [lastAttemptId, setLastAttemptId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Fast-fill async self-check state
+  // Async self-check mode
   const [selfCheckRevealed, setSelfCheckRevealed] = useState(false);
   const [bgAiStatus, setBgAiStatus] = useState<string | null>(null);
 
@@ -58,9 +68,11 @@ export const FastMode: React.FC<FastModeProps> = ({
   const resetQuestionState = () => {
     setSelectedOption(null);
     setHintsUsed(0);
+    setHintOpen(false);
     setHasStrokes(false);
     setRecognizing(false);
     setRecognizedLatex(null);
+    setConfirmOpen(false);
     setOcrLatencyMs(undefined);
     setGrading(false);
     setGradeResult(null);
@@ -69,17 +81,22 @@ export const FastMode: React.FC<FastModeProps> = ({
     setErrorMsg(null);
     setSelfCheckRevealed(false);
     setBgAiStatus(null);
+    setShakeWrong(false);
+    setDragY(0);
+    setIsDragging(false);
     canvasRef.current?.clear();
   };
 
   const goNext = () => {
     resetQuestionState();
     setIndex((prev) => (prev + 1) % Math.max(1, questions.length));
+    setCardKey((k) => k + 1);
   };
 
   const goPrev = () => {
     resetQuestionState();
     setIndex((prev) => (prev - 1 + questions.length) % Math.max(1, questions.length));
+    setCardKey((k) => k + 1);
   };
 
   if (!current) {
@@ -90,12 +107,24 @@ export const FastMode: React.FC<FastModeProps> = ({
     );
   }
 
+  const triggerWrongShake = () => {
+    setShakeWrong(true);
+    window.setTimeout(() => setShakeWrong(false), 380);
+  };
+
   const handleSelectOption = (label: string) => {
     if (selectedOption !== null) return;
     setSelectedOption(label);
     const isCorrect = label.toUpperCase() === current.answer.trim().toUpperCase();
+    if (!isCorrect) triggerWrongShake();
     const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     setLastAttemptId(id);
+    setGradeResult({
+      isCorrect,
+      method: 'rule',
+      reason: isCorrect ? '选对啦，保持手感！' : '可点开「提示」查看关键思路。',
+      latencyMs: 0
+    });
     onAttemptComplete({
       id,
       questionId: current.id,
@@ -113,21 +142,18 @@ export const FastMode: React.FC<FastModeProps> = ({
     setErrorMsg(null);
     const dataUrl = canvasRef.current?.exportPngDataUrl();
     if (!dataUrl) {
-      setErrorMsg('请先在手写板上写下答案');
+      setErrorMsg('请先在纸面上写下答案');
       return;
     }
 
     if (settings.fastFillStrategy === 'self_check_async') {
-      // 方案 B：先亮答案自评，AI 后台识别校验，不卡刷题节奏
       setSelfCheckRevealed(true);
-      setBgAiStatus('AI 正在后台识别手写...');
+      setBgAiStatus('AI 后台识别中...');
       recognizeHandwriting(dataUrl, settings, current.answer)
-        .then((res) => {
-          setBgAiStatus(`后台识别结果：${res.latex}（${res.latencyMs} ms）`);
-        })
-        .catch((err) => {
-          setBgAiStatus(`后台识别未完成：${err instanceof Error ? err.message : '网络错误'}`);
-        });
+        .then((res) => setBgAiStatus(`后台识别：${res.latex}（${res.latencyMs}ms）`))
+        .catch((err) =>
+          setBgAiStatus(`后台识别未完成：${err instanceof Error ? err.message : '网络错误'}`)
+        );
       return;
     }
 
@@ -136,8 +162,7 @@ export const FastMode: React.FC<FastModeProps> = ({
       const res = await recognizeHandwriting(dataUrl, settings, current.answer);
       setRecognizedLatex(res.latex);
       setOcrLatencyMs(res.latencyMs);
-      setGradeResult(null);
-      setOverridden(false);
+      setConfirmOpen(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '识别失败');
     } finally {
@@ -146,12 +171,13 @@ export const FastMode: React.FC<FastModeProps> = ({
   };
 
   const handleSelfJudge = (isCorrect: boolean) => {
+    if (!isCorrect) triggerWrongShake();
     const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     setLastAttemptId(id);
     setGradeResult({
       isCorrect,
       method: 'self',
-      reason: isCorrect ? '自评正确' : '自评有误',
+      reason: isCorrect ? '自评正确，继续保持节奏！' : '自评有误，可看提示复盘。',
       latencyMs: 0
     });
     onAttemptComplete({
@@ -177,7 +203,9 @@ export const FastMode: React.FC<FastModeProps> = ({
         userLatex: recognizedLatex,
         settings
       });
+      setConfirmOpen(false);
       setGradeResult(res);
+      if (!res.isCorrect) triggerWrongShake();
       const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       setLastAttemptId(id);
       onAttemptComplete({
@@ -205,168 +233,217 @@ export const FastMode: React.FC<FastModeProps> = ({
     onOverrideCorrect(lastAttemptId);
   };
 
-  // Vertical swipe gesture on card header / non-canvas area
+  // Finger-following vertical drag
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (target.closest('.canvas-stage') || target.closest('input')) {
+    if (target.closest('.paper-wrap') || target.closest('input') || target.closest('button')) {
       touchStartYRef.current = null;
       return;
     }
     touchStartYRef.current = e.touches[0].clientY;
+    setIsDragging(true);
   };
 
-  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     if (touchStartYRef.current === null) return;
-    const deltaY = touchStartYRef.current - e.changedTouches[0].clientY;
+    const delta = e.touches[0].clientY - touchStartYRef.current;
+    // damped follow
+    setDragY(Math.max(-140, Math.min(140, delta * 0.55)));
+  };
+
+  const handleTouchEnd = () => {
+    if (touchStartYRef.current === null) return;
+    const finalDrag = dragY;
     touchStartYRef.current = null;
-    if (deltaY > 70) {
+    setIsDragging(false);
+    setDragY(0);
+    if (finalDrag < -58) {
       goNext();
-    } else if (deltaY < -70) {
+    } else if (finalDrag > 58) {
       goPrev();
     }
   };
 
-  const isAnswered = selectedOption !== null || gradeResult !== null;
+  const progressPct = (((index % questions.length) + 1) / questions.length) * 100;
 
   return (
-    <section
-      className="feed-card"
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
-    >
-      <div className="question-meta">
-        <span className="tag module-tag">{current.module}</span>
-        <span className="tag">{current.knowledge_point}</span>
-        <span className="tag muted">
-          {current.type === 'choice' ? '选择' : '填空'} · {(index % questions.length) + 1}/{questions.length}
-        </span>
+    <div className="fast-viewport">
+      <div className="progress-track">
+        <div className="progress-fill" style={{ width: `${progressPct}%` }} />
       </div>
 
-      <div className="stem-box">
-        <MathText text={current.stem_latex} />
-      </div>
-
-      {current.image && (
-        <div className="question-image-wrap">
-          <img src={current.image} alt="题目配图" className="question-image" />
+      <article
+        key={cardKey}
+        className={`swipe-card anim-enter ${shakeWrong ? 'shake' : ''}`}
+        style={{
+          transform: dragY !== 0 ? `translateY(${dragY}px) scale(${1 - Math.abs(dragY) / 1400})` : undefined,
+          transition: isDragging ? 'none' : 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)'
+        }}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        <div className="meta-row">
+          <span className="badge module">{current.module}</span>
+          <span className="badge">{current.knowledge_point}</span>
+          <span className="badge counter">
+            {(index % questions.length) + 1} / {questions.length}
+          </span>
         </div>
-      )}
 
-      {current.type === 'choice' && current.options ? (
-        <div className="options-grid">
-          {current.options.map((opt) => {
-            const isPicked = selectedOption === opt.label;
-            const isRight = opt.label === current.answer;
-            let stateClass = '';
-            if (selectedOption !== null) {
-              if (isRight) stateClass = 'correct';
-              else if (isPicked) stateClass = 'wrong';
-            }
-            return (
+        <div className="stem-content">
+          <MathText text={current.stem_latex} />
+        </div>
+
+        {current.image && (
+          <div style={{ textAlign: 'center' }}>
+            <img
+              src={current.image}
+              alt="题目配图"
+              style={{ maxWidth: '100%', borderRadius: 12 }}
+            />
+          </div>
+        )}
+
+        {current.type === 'choice' && current.options ? (
+          <div className="options-stack">
+            {current.options.map((opt) => {
+              const isPicked = selectedOption === opt.label;
+              const isRight = opt.label === current.answer;
+              let cls = '';
+              if (selectedOption !== null) {
+                if (isRight) cls = 'correct';
+                else if (isPicked) cls = 'wrong';
+                else cls = 'dimmed';
+              }
+              return (
+                <button
+                  key={opt.label}
+                  type="button"
+                  className={`choice-card ${cls}`}
+                  onClick={() => handleSelectOption(opt.label)}
+                  disabled={selectedOption !== null}
+                >
+                  <span className="choice-key">{opt.label}</span>
+                  <span>
+                    <MathText text={opt.latex} />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <HandwritingCanvas
+              ref={canvasRef}
+              height={210}
+              placeholder="在此纸面手写填空答案"
+              onStrokeChange={setHasStrokes}
+              disabled={recognizing || grading}
+            />
+
+            {errorMsg && <div className="toast-banner err">{errorMsg}</div>}
+
+            {!selfCheckRevealed && !gradeResult && (
               <button
-                key={opt.label}
                 type="button"
-                className={`option-btn ${stateClass}`}
-                onClick={() => handleSelectOption(opt.label)}
-                disabled={selectedOption !== null}
+                className="btn-3d primary full"
+                onClick={handleRecognize}
+                disabled={recognizing || !hasStrokes}
               >
-                <span className="opt-label">{opt.label}</span>
-                <span className="opt-content">
-                  <MathText text={opt.latex} />
-                </span>
+                <Sparkles size={17} />
+                {recognizing
+                  ? 'AI 识别手写中...'
+                  : settings.fastFillStrategy === 'self_check_async'
+                    ? '提交并亮出答案自评'
+                    : '提交手写识别'}
               </button>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="handwriting-section">
-          <HandwritingCanvas
-            ref={canvasRef}
-            height={190}
-            placeholder="在此手写填空答案"
-            onStrokeChange={setHasStrokes}
-            disabled={recognizing || grading}
-          />
+            )}
 
-          {errorMsg && <div className="error-banner">{errorMsg}</div>}
+            {selfCheckRevealed && !gradeResult && (
+              <div
+                style={{
+                  background: 'var(--bg)',
+                  borderRadius: 16,
+                  padding: 14,
+                  border: '1.5px solid var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10
+                }}
+              >
+                <div className="std-answer-pill">
+                  <span>标准答案：</span>
+                  <MathFormula latex={current.answer} displayMode={false} />
+                </div>
+                {bgAiStatus && <span className="helper-note">{bgAiStatus}</span>}
+                <div className="btn-row-2">
+                  <button
+                    type="button"
+                    className="btn-3d danger"
+                    onClick={() => handleSelfJudge(false)}
+                  >
+                    写错了
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-3d success"
+                    onClick={() => handleSelfJudge(true)}
+                  >
+                    我写对了
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
-          {!selfCheckRevealed && recognizedLatex === null && (
+        <div className="swipe-cue">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <ChevronUp size={15} />
+            上滑切题 · {current.source}
+          </span>
+          <div className="cue-actions">
             <button
               type="button"
-              className="btn primary full-width"
-              onClick={handleRecognize}
-              disabled={recognizing || !hasStrokes}
+              className={`icon-pill-btn ${hintsUsed > 0 ? 'active' : ''}`}
+              onClick={() => setHintOpen(true)}
             >
-              {recognizing
-                ? 'AI 识别手写中...'
-                : settings.fastFillStrategy === 'self_check_async'
-                  ? '提交并显示答案自评'
-                  : '提交手写识别'}
+              <Lightbulb size={14} />
+              提示 {hintsUsed}/3
             </button>
-          )}
-
-          {selfCheckRevealed && !gradeResult && (
-            <div className="self-check-card">
-              <div className="std-answer-row">
-                <span>标准答案：</span>
-                <MathFormula latex={current.answer} displayMode={false} />
-              </div>
-              {bgAiStatus && <div className="bg-ai-note">{bgAiStatus}</div>}
-              <div className="confirm-actions">
-                <button
-                  type="button"
-                  className="btn danger"
-                  onClick={() => handleSelfJudge(false)}
-                >
-                  写错了
-                </button>
-                <button
-                  type="button"
-                  className="btn success"
-                  onClick={() => handleSelfJudge(true)}
-                >
-                  我写对了
-                </button>
-              </div>
-            </div>
-          )}
-
-          {recognizedLatex !== null && (
-            <RecognitionConfirm
-              latex={recognizedLatex}
-              ocrLatencyMs={ocrLatencyMs}
-              standardAnswer={current.answer}
-              gradeResult={gradeResult}
-              overridden={overridden}
-              grading={grading}
-              onChangeLatex={setRecognizedLatex}
-              onConfirmGrade={handleConfirmGrade}
-              onOverrideCorrect={handleOverride}
-              onReRecognize={handleRecognize}
-            />
-          )}
+          </div>
         </div>
-      )}
+      </article>
 
-      <HintDrawer
+      <HintSheet
+        open={hintOpen}
         hints={current.hints}
         unlockedCount={hintsUsed}
         onUnlockNext={() => setHintsUsed((c) => Math.min(3, c + 1))}
+        onClose={() => setHintOpen(false)}
       />
 
-      <div className="feed-footer">
-        <span className="swipe-tip">
-          {isAnswered ? '上滑或点右侧进入下一题' : `${current.source} · 上滑切题`}
-        </span>
-        <div className="footer-nav">
-          <button type="button" className="btn secondary compact" onClick={goPrev}>
-            上一题
-          </button>
-          <button type="button" className="btn primary compact" onClick={goNext}>
-            下一题
-          </button>
-        </div>
-      </div>
-    </section>
+      <RecognitionSheet
+        open={confirmOpen}
+        latex={recognizedLatex ?? ''}
+        ocrLatencyMs={ocrLatencyMs}
+        grading={grading}
+        onChangeLatex={(v) => setRecognizedLatex(v)}
+        onConfirmGrade={handleConfirmGrade}
+        onReRecognize={handleRecognize}
+        onClose={() => setConfirmOpen(false)}
+      />
+
+      <FeedbackSheet
+        open={gradeResult !== null}
+        gradeResult={gradeResult}
+        overridden={overridden}
+        standardAnswer={current.answer}
+        isChoice={current.type === 'choice'}
+        onOverrideCorrect={handleOverride}
+        onNext={goNext}
+      />
+    </div>
   );
 };

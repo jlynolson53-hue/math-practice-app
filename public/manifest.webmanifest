@@ -1,12 +1,12 @@
 {
   "name": "高三数学刷题",
   "short_name": "数学刷题",
-  "description": "自用高考数学刷题 PWA：速刷 + 深练 + 手写识别",
+  "description": "高三数学速刷与深练 App：手写识别、分层提示、即时反馈",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
+  "background_color": "#f5f7fb",
+  "theme_color": "#f5f7fb",
   "icons": [
     {
       "src": "/icon.svg",

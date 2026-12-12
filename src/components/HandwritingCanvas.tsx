@@ -6,17 +6,14 @@ import React, {
   useRef,
   useState
 } from 'react';
+import { getStroke } from 'perfect-freehand';
+import { Eraser, PenTool, Trash2, Undo2 } from 'lucide-react';
 
-interface Point {
-  x: number;
-  y: number;
-  pressure: number;
-}
+type RawPoint = [number, number, number]; // [x, y, pressure]
 
 interface Stroke {
-  points: Point[];
+  points: RawPoint[];
   mode: 'pen' | 'eraser';
-  width: number;
 }
 
 export interface HandwritingCanvasHandle {
@@ -27,19 +24,91 @@ export interface HandwritingCanvasHandle {
 }
 
 interface HandwritingCanvasProps {
-  height?: number;
+  height?: number | '100%';
   placeholder?: string;
   onStrokeChange?: (hasStrokes: boolean) => void;
   disabled?: boolean;
 }
 
+function getSvgPathFromStroke(stroke: number[][]): Path2D {
+  const path = new Path2D();
+  if (!stroke.length) return path;
+
+  const d: (string | number)[] = [];
+  const [firstX, firstY] = stroke[0];
+  d.push('M', firstX, firstY, 'Q');
+
+  for (let i = 0; i < stroke.length; i++) {
+    const [x0, y0] = stroke[i];
+    const [x1, y1] = stroke[(i + 1) % stroke.length];
+    d.push(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+  }
+  d.push('Z');
+  return new Path2D(d.join(' '));
+}
+
+function renderStrokesToContext(
+  ctx: CanvasRenderingContext2D,
+  strokes: Stroke[],
+  backgroundFill?: string
+) {
+  if (backgroundFill) {
+    ctx.fillStyle = backgroundFill;
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  }
+
+  for (const stroke of strokes) {
+    if (stroke.points.length === 0) continue;
+    ctx.save();
+    if (stroke.mode === 'eraser') {
+      if (backgroundFill) {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = backgroundFill;
+      } else {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = '#000000';
+      }
+      const outline = getStroke(stroke.points, {
+        size: 26,
+        thinning: 0,
+        smoothing: 0.5,
+        streamline: 0.5,
+        simulatePressure: false
+      });
+      ctx.fill(getSvgPathFromStroke(outline));
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#0f172a';
+      const outline = getStroke(stroke.points, {
+        size: 4.8,
+        thinning: 0.45,
+        smoothing: 0.55,
+        streamline: 0.55,
+        simulatePressure: true,
+        easing: (t) => t
+      });
+      ctx.fill(getSvgPathFromStroke(outline));
+    }
+    ctx.restore();
+  }
+}
+
 export const HandwritingCanvas = forwardRef<HandwritingCanvasHandle, HandwritingCanvasProps>(
-  ({ height = 220, placeholder = '在此手写作答（支持手指 / 触控笔）', onStrokeChange, disabled = false }, ref) => {
+  (
+    {
+      height = 220,
+      placeholder = '在此纸面手写作答',
+      onStrokeChange,
+      disabled = false
+    },
+    ref
+  ) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const containerRef = useRef<HTMLDivElement | null>(null);
     const strokesRef = useRef<Stroke[]>([]);
     const currentStrokeRef = useRef<Stroke | null>(null);
     const activePointerIdRef = useRef<number | null>(null);
+    const cssSizeRef = useRef<{ w: number; h: number }>({ w: 300, h: 220 });
 
     const [tool, setTool] = useState<'pen' | 'eraser'>('pen');
     const [strokeCount, setStrokeCount] = useState(0);
@@ -51,65 +120,15 @@ export const HandwritingCanvas = forwardRef<HandwritingCanvasHandle, Handwriting
       if (!ctx) return;
 
       const dpr = window.devicePixelRatio || 1;
-      const cssW = canvas.width / dpr;
-      const cssH = canvas.height / dpr;
-
+      const { w, h } = cssSizeRef.current;
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, cssW, cssH);
+      ctx.clearRect(0, 0, w, h);
 
-      // Subtle guide grid
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-      ctx.lineWidth = 1;
-      const step = 28;
-      for (let y = step; y < cssH; y += step) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(cssW, y);
-        ctx.stroke();
-      }
-
-      const drawStroke = (stroke: Stroke) => {
-        if (stroke.points.length === 0) return;
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        if (stroke.mode === 'eraser') {
-          ctx.globalCompositeOperation = 'destination-out';
-          ctx.lineWidth = 22;
-        } else {
-          ctx.globalCompositeOperation = 'source-over';
-          ctx.strokeStyle = '#f8fafc';
-          ctx.fillStyle = '#f8fafc';
-          ctx.lineWidth = stroke.width;
-        }
-
-        const pts = stroke.points;
-        if (pts.length === 1) {
-          ctx.beginPath();
-          ctx.arc(pts[0].x, pts[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x, pts[0].y);
-          for (let i = 1; i < pts.length - 1; i++) {
-            const midX = (pts[i].x + pts[i + 1].x) / 2;
-            const midY = (pts[i].y + pts[i + 1].y) / 2;
-            ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
-          }
-          const last = pts[pts.length - 1];
-          ctx.lineTo(last.x, last.y);
-          ctx.stroke();
-        }
-        ctx.restore();
-      };
-
-      for (const s of strokesRef.current) {
-        drawStroke(s);
-      }
-      if (currentStrokeRef.current) {
-        drawStroke(currentStrokeRef.current);
-      }
+      const all = currentStrokeRef.current
+        ? [...strokesRef.current, currentStrokeRef.current]
+        : strokesRef.current;
+      renderStrokesToContext(ctx, all);
       ctx.restore();
     }, []);
 
@@ -119,10 +138,14 @@ export const HandwritingCanvas = forwardRef<HandwritingCanvasHandle, Handwriting
         const container = containerRef.current;
         if (!canvas || !container) return;
         const dpr = window.devicePixelRatio || 1;
-        const w = container.clientWidth;
-        const h = height;
-        canvas.width = Math.max(1, Math.floor(w * dpr));
-        canvas.height = Math.max(1, Math.floor(h * dpr));
+        const w = Math.max(1, container.clientWidth);
+        const h = Math.max(
+          1,
+          typeof height === 'number' ? height : container.clientHeight
+        );
+        cssSizeRef.current = { w, h };
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
         canvas.style.width = `${w}px`;
         canvas.style.height = `${h}px`;
         redraw();
@@ -134,13 +157,13 @@ export const HandwritingCanvas = forwardRef<HandwritingCanvasHandle, Handwriting
       return () => observer.disconnect();
     }, [height, redraw]);
 
-    const getPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point => {
+    const getPoint = (e: React.PointerEvent<HTMLCanvasElement>): RawPoint => {
       const rect = e.currentTarget.getBoundingClientRect();
-      return {
-        x: e.clientX - rect.left,
-        y: e.clientY - rect.top,
-        pressure: e.pressure && e.pressure > 0 ? e.pressure : 0.5
-      };
+      return [
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        e.pressure && e.pressure > 0 ? e.pressure : 0.5
+      ];
     };
 
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -150,11 +173,9 @@ export const HandwritingCanvas = forwardRef<HandwritingCanvasHandle, Handwriting
       e.currentTarget.setPointerCapture(e.pointerId);
       activePointerIdRef.current = e.pointerId;
 
-      const pt = getPoint(e);
       currentStrokeRef.current = {
-        points: [pt],
-        mode: tool,
-        width: tool === 'pen' ? 3.0 + pt.pressure * 1.4 : 22
+        points: [getPoint(e)],
+        mode: tool
       };
       redraw();
     };
@@ -165,7 +186,7 @@ export const HandwritingCanvas = forwardRef<HandwritingCanvasHandle, Handwriting
       const pt = getPoint(e);
       const pts = currentStrokeRef.current.points;
       const prev = pts[pts.length - 1];
-      if (Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 1.5) {
+      if (Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 1.2) {
         pts.push(pt);
         redraw();
       }
@@ -200,53 +221,19 @@ export const HandwritingCanvas = forwardRef<HandwritingCanvasHandle, Handwriting
     }, [onStrokeChange, redraw]);
 
     const exportPngDataUrl = useCallback((): string | null => {
-      const canvas = canvasRef.current;
-      if (!canvas || strokesRef.current.length === 0) return null;
-
-      // Render black ink on pure white background for optimal OCR accuracy
-      const dpr = window.devicePixelRatio || 1;
-      const cssW = canvas.width / dpr;
-      const cssH = canvas.height / dpr;
-
+      if (strokesRef.current.length === 0) return null;
+      const { w, h } = cssSizeRef.current;
+      const scale = 2;
       const out = document.createElement('canvas');
-      out.width = Math.round(cssW * 2);
-      out.height = Math.round(cssH * 2);
+      out.width = Math.round(w * scale);
+      out.height = Math.round(h * scale);
       const ctx = out.getContext('2d');
       if (!ctx) return null;
 
-      ctx.scale(2, 2);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, cssW, cssH);
-
-      for (const stroke of strokesRef.current) {
-        if (stroke.points.length === 0) continue;
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = stroke.mode === 'eraser' ? '#ffffff' : '#000000';
-        ctx.fillStyle = stroke.mode === 'eraser' ? '#ffffff' : '#000000';
-        ctx.lineWidth = stroke.mode === 'eraser' ? 24 : stroke.width;
-
-        const pts = stroke.points;
-        if (pts.length === 1) {
-          ctx.beginPath();
-          ctx.arc(pts[0].x, pts[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x, pts[0].y);
-          for (let i = 1; i < pts.length - 1; i++) {
-            const midX = (pts[i].x + pts[i + 1].x) / 2;
-            const midY = (pts[i].y + pts[i + 1].y) / 2;
-            ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
-          }
-          const last = pts[pts.length - 1];
-          ctx.lineTo(last.x, last.y);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.scale(scale, scale);
+      renderStrokesToContext(ctx, strokesRef.current, '#ffffff');
       return out.toDataURL('image/png');
     }, []);
 
@@ -262,59 +249,65 @@ export const HandwritingCanvas = forwardRef<HandwritingCanvasHandle, Handwriting
     );
 
     return (
-      <div className="canvas-shell">
-        <div className="canvas-toolbar">
-          <div className="tool-group">
-            <button
-              type="button"
-              className={`chip-btn ${tool === 'pen' ? 'active' : ''}`}
-              onClick={() => setTool('pen')}
-              disabled={disabled}
-            >
-              画笔
-            </button>
-            <button
-              type="button"
-              className={`chip-btn ${tool === 'eraser' ? 'active' : ''}`}
-              onClick={() => setTool('eraser')}
-              disabled={disabled}
-            >
-              橡皮
-            </button>
-          </div>
-          <div className="tool-group">
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={undo}
-              disabled={disabled || strokeCount === 0}
-            >
-              撤销
-            </button>
-            <button
-              type="button"
-              className="chip-btn danger-ghost"
-              onClick={clear}
-              disabled={disabled || strokeCount === 0}
-            >
-              清空
-            </button>
-          </div>
+      <div
+        className="paper-wrap"
+        ref={containerRef}
+        style={typeof height === 'number' ? { height } : { height: '100%' }}
+      >
+        <div className="paper-floating-bar">
+          <button
+            type="button"
+            className={`pen-tool-btn ${tool === 'pen' ? 'active' : ''}`}
+            onClick={() => setTool('pen')}
+            disabled={disabled}
+            aria-label="画笔"
+          >
+            <PenTool size={16} />
+          </button>
+          <button
+            type="button"
+            className={`pen-tool-btn ${tool === 'eraser' ? 'active' : ''}`}
+            onClick={() => setTool('eraser')}
+            disabled={disabled}
+            aria-label="橡皮"
+          >
+            <Eraser size={16} />
+          </button>
+          <button
+            type="button"
+            className="pen-tool-btn"
+            onClick={undo}
+            disabled={disabled || strokeCount === 0}
+            aria-label="撤销"
+          >
+            <Undo2 size={16} />
+          </button>
+          <button
+            type="button"
+            className="pen-tool-btn danger"
+            onClick={clear}
+            disabled={disabled || strokeCount === 0}
+            aria-label="清空"
+          >
+            <Trash2 size={16} />
+          </button>
         </div>
 
-        <div className="canvas-stage" ref={containerRef} style={{ height }}>
-          <canvas
-            ref={canvasRef}
-            className="handwriting-canvas"
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={finishStroke}
-            onPointerCancel={finishStroke}
-          />
-          {strokeCount === 0 && (
-            <div className="canvas-placeholder">{placeholder}</div>
-          )}
-        </div>
+        <canvas
+          ref={canvasRef}
+          className="paper-canvas"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={finishStroke}
+          onPointerCancel={finishStroke}
+        />
+
+        {strokeCount === 0 && (
+          <div className="paper-placeholder">
+            <PenTool size={20} strokeWidth={1.8} />
+            <span>{placeholder}</span>
+          </div>
+        )}
       </div>
     );
   }

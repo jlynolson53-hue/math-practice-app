@@ -38,11 +38,15 @@ jobs:
       - name: Add Android platform
         run: npx cap add android
 
-      - name: Ensure Android VIBRATE permission
+      - name: Configure Android permissions and light status bar
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q "android.permission.VIBRATE" "$MANIFEST"; then
             sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.VIBRATE" />|' "$MANIFEST"
+          fi
+          STYLES="android/app/src/main/res/values/styles.xml"
+          if [ -f "$STYLES" ]; then
+            sed -i 's|<style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">|<style name="AppTheme.NoActionBar" parent="Theme.AppCompat.Light.NoActionBar">\n        <item name="android:statusBarColor">#F5F7FB</item>\n        <item name="android:windowLightStatusBar">true</item>|' "$STYLES"
           fi
 
       - name: Sync Capacitor Android
@@ -56,19 +60,19 @@ jobs:
 
       - name: Prepare APK artifact
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk math-practice-v0.1.0.apk
-          ls -lh math-practice-v0.1.0.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk math-practice-v0.2.0.apk
+          ls -lh math-practice-v0.2.0.apk
 
       - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0
-          name: 高三数学刷题 App v0.1.0 (MVP)
+          tag_name: v0.2.0
+          name: 高三数学刷题 App v0.2.0 (UI 重构 + 纸感压感手写)
           body: |
-            高三数学刷题 App MVP 基础版 Android APK。
-            - 速刷模式（基础题：上滑切题、计时、点选/手写填空）
-            - 深练模式（中档题：草稿板 + 最终答案板 + 三层提示）
-            - 手写转 LaTeX + KaTeX 渲染确认 + 本地优先/AI 判分 + 一键覆盖
-            - 设置页内置手写识别实测台与本地 JSON 题库导入
-          files: math-practice-v0.1.0.apk
+            全面重构 UI 与交互体验：
+            - 参考 Duolingo / Brilliant 设计语言：亮色纸感主题、3D 按压反馈按钮、底部弹起判分抽屉、连对彩带特效与答错震颤动效
+            - 接入 perfect-freehand 压感墨迹引擎 + GoodNotes 风格点阵草稿纸与悬浮笔刷工具栏
+            - 速刷模式升级为跟手拖拽上滑切题 + 顶部进度条；深练模式升级为可折叠题干 + 全屏纸面演算区 + 底部悬浮工具栏
+            - 适配原生 Android 浅色状态栏
+          files: math-practice-v0.2.0.apk
           make_latest: true

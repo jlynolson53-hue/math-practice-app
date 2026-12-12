@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ComboHeader, type ActiveTab } from './components/ComboHeader';
+import { ConfettiBurst } from './components/ConfettiBurst';
 import { FastMode } from './pages/FastMode';
 import { DeepMode } from './pages/DeepMode';
 import { SettingsPage } from './pages/SettingsPage';
@@ -12,10 +13,7 @@ import {
   saveAttempt,
   saveSettings
 } from './services/db';
-import {
-  triggerCorrectFeedback,
-  triggerWrongFeedback
-} from './services/feedback';
+import { triggerCorrectFeedback, triggerWrongFeedback } from './services/feedback';
 import type { AppSettings, AttemptRecord, Question } from './types/question';
 
 export const App: React.FC = () => {
@@ -26,6 +24,7 @@ export const App: React.FC = () => {
   const [attempts, setAttempts] = useState<AttemptRecord[]>([]);
   const [combo, setCombo] = useState(0);
   const [maxCombo, setMaxCombo] = useState(0);
+  const [confettiTrigger, setConfettiTrigger] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [ready, setReady] = useState(false);
 
@@ -62,21 +61,28 @@ export const App: React.FC = () => {
     saveSettings(next).catch(() => {});
   }, []);
 
+  const bumpCombo = useCallback(
+    (sound: boolean, vibrate: boolean) => {
+      setCombo((prev) => {
+        const next = prev + 1;
+        setMaxCombo((m) => Math.max(m, next));
+        if (next === 3 || next === 5 || next % 10 === 0) {
+          setConfettiTrigger((c) => c + 1);
+        }
+        triggerCorrectFeedback(next, { sound, vibrate });
+        return next;
+      });
+    },
+    []
+  );
+
   const handleAttemptComplete = useCallback(
     (record: AttemptRecord) => {
       setAttempts((prev) => [record, ...prev]);
       saveAttempt(record).catch(() => {});
 
       if (record.isCorrect) {
-        setCombo((prev) => {
-          const next = prev + 1;
-          setMaxCombo((m) => Math.max(m, next));
-          triggerCorrectFeedback(next, {
-            sound: settings.soundEnabled,
-            vibrate: settings.vibrateEnabled
-          });
-          return next;
-        });
+        bumpCombo(settings.soundEnabled, settings.vibrateEnabled);
       } else {
         setCombo(0);
         triggerWrongFeedback({
@@ -85,42 +91,33 @@ export const App: React.FC = () => {
         });
       }
     },
-    [settings.soundEnabled, settings.vibrateEnabled]
+    [bumpCombo, settings.soundEnabled, settings.vibrateEnabled]
   );
 
   const handleOverrideCorrect = useCallback(
     (attemptId: string) => {
       setAttempts((prev) =>
         prev.map((item) =>
-          item.id === attemptId
-            ? { ...item, isCorrect: true, overridden: true }
-            : item
+          item.id === attemptId ? { ...item, isCorrect: true, overridden: true } : item
         )
       );
       overrideAttemptCorrect(attemptId).catch(() => {});
-      setCombo((prev) => {
-        const next = prev + 1;
-        setMaxCombo((m) => Math.max(m, next));
-        triggerCorrectFeedback(next, {
-          sound: settings.soundEnabled,
-          vibrate: settings.vibrateEnabled
-        });
-        return next;
-      });
+      bumpCombo(settings.soundEnabled, settings.vibrateEnabled);
     },
-    [settings.soundEnabled, settings.vibrateEnabled]
+    [bumpCombo, settings.soundEnabled, settings.vibrateEnabled]
   );
 
   if (!ready) {
     return (
       <div className="app-shell loading-screen">
-        <span>正在加载本地题库与配置...</span>
+        <span>正在加载...</span>
       </div>
     );
   }
 
   return (
     <div className="app-shell">
+      <ConfettiBurst trigger={confettiTrigger} />
       <ComboHeader
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -158,6 +155,7 @@ export const App: React.FC = () => {
             isCustomBank={isCustomBank}
             onBankChanged={reloadBank}
             attempts={attempts}
+            maxCombo={maxCombo}
             onAttemptsCleared={() => {
               setAttempts([]);
               setCombo(0);
