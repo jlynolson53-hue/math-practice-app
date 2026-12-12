@@ -83,10 +83,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.APP_VERSION }}
-          name: 高三数学刷题 App ${{ env.APP_VERSION }} (固定签名正式版)
-          body: |
-            已切换为固定签名证书（存放在仓库 Actions Secrets）并构建 Release 正式签名包：
-            - 后续所有版本均使用同一证书签名，且 `versionCode` 自动递增，支持保留本机数据直接覆盖升级。
-            - 若手机上安装过早期 `v0.1.0` / `v0.2.0` 测试包，本次需先卸载旧包再安装 `v0.2.1`；从 `v0.2.1` 起永久支持直接覆盖安装。
+          name: 高三数学刷题 App ${{ env.APP_VERSION }}
+          body_path: RELEASE_NOTES.md
           files: ${{ env.APK_OUT }}
           make_latest: true

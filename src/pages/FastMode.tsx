@@ -7,6 +7,7 @@ import { RecognitionSheet } from '../components/RecognitionConfirm';
 import { HintSheet } from '../components/HintDrawer';
 import { FeedbackSheet } from '../components/FeedbackSheet';
 import { gradeMathAnswer, recognizeHandwriting } from '../services/aiService';
+import { TABLET_QUERY, WIDE_QUERY, useMediaQuery } from '../hooks/useMediaQuery';
 
 interface FastModeProps {
   questions: Question[];
@@ -53,6 +54,8 @@ export const FastMode: React.FC<FastModeProps> = ({
   const canvasRef = useRef<HandwritingCanvasHandle | null>(null);
   const startTimeRef = useRef<number>(Date.now());
   const touchStartYRef = useRef<number | null>(null);
+  const isWide = useMediaQuery(WIDE_QUERY);
+  const isTablet = useMediaQuery(TABLET_QUERY);
 
   const current = questions[index % Math.max(1, questions.length)];
 
@@ -283,6 +286,7 @@ export const FastMode: React.FC<FastModeProps> = ({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
       >
+        <div className="card-pane question-pane">
         <div className="meta-row">
           <span className="badge module">{current.module}</span>
           <span className="badge">{current.knowledge_point}</span>
@@ -305,6 +309,9 @@ export const FastMode: React.FC<FastModeProps> = ({
           </div>
         )}
 
+        </div>
+
+        <div className="card-pane answer-pane">
         {current.type === 'choice' && current.options ? (
           <div className="options-stack">
             {current.options.map((opt) => {
@@ -333,14 +340,16 @@ export const FastMode: React.FC<FastModeProps> = ({
             })}
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="fill-answer">
+            <div className="canvas-flex">
             <HandwritingCanvas
               ref={canvasRef}
-              height={210}
+              height={isWide ? '100%' : isTablet ? 300 : 210}
               placeholder="在此纸面手写填空答案"
               onStrokeChange={setHasStrokes}
               disabled={recognizing || grading}
             />
+            </div>
 
             {errorMsg && <div className="toast-banner err">{errorMsg}</div>}
 
@@ -397,6 +406,8 @@ export const FastMode: React.FC<FastModeProps> = ({
             )}
           </div>
         )}
+
+        </div>
 
         <div className="swipe-cue">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>

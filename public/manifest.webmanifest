@@ -4,7 +4,7 @@
   "description": "高三数学速刷与深练 App：手写识别、分层提示、即时反馈",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#f5f7fb",
   "theme_color": "#f5f7fb",
   "icons": [

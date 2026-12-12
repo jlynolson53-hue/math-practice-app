@@ -173,7 +173,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         )}
       </section>
 
-      <section className="settings-group">
+      <section className="settings-group ai-group">
         <h2>
           <Cpu size={18} color="#2563eb" />
           AI 视觉识别与判分

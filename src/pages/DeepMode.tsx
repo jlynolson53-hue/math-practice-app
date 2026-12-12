@@ -4,9 +4,10 @@ import type { AppSettings, AttemptRecord, GradeResult, Question } from '../types
 import { MathText } from '../components/MathText';
 import { HandwritingCanvas, type HandwritingCanvasHandle } from '../components/HandwritingCanvas';
 import { RecognitionSheet } from '../components/RecognitionConfirm';
-import { HintSheet } from '../components/HintDrawer';
+import { HintPanel, HintSheet } from '../components/HintDrawer';
 import { FeedbackSheet } from '../components/FeedbackSheet';
 import { gradeMathAnswer, recognizeHandwriting } from '../services/aiService';
+import { WIDE_QUERY, useMediaQuery } from '../hooks/useMediaQuery';
 
 interface DeepModeProps {
   questions: Question[];
@@ -43,6 +44,7 @@ export const DeepMode: React.FC<DeepModeProps> = ({
   const scratchRef = useRef<HandwritingCanvasHandle | null>(null);
   const answerRef = useRef<HandwritingCanvasHandle | null>(null);
   const startTimeRef = useRef<number>(Date.now());
+  const isWide = useMediaQuery(WIDE_QUERY);
 
   const current = questions[index % Math.max(1, questions.length)];
 
@@ -87,9 +89,11 @@ export const DeepMode: React.FC<DeepModeProps> = ({
     );
   }
 
+  const answerVisible = isWide || padTab === 'answer';
+
   const handleRecognizeFinal = async () => {
     setErrorMsg(null);
-    if (padTab === 'scratch') {
+    if (!answerVisible) {
       setPadTab('answer');
       return;
     }
@@ -116,11 +120,7 @@ export const DeepMode: React.FC<DeepModeProps> = ({
     setErrorMsg(null);
     setGrading(true);
     try {
-      const res = await gradeMathAnswer({
-        question: current,
-        userLatex: recognizedLatex,
-        settings
-      });
+      const res = await gradeMathAnswer({ question: current, userLatex: recognizedLatex, settings });
       setConfirmOpen(false);
       setGradeResult(res);
       const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -150,43 +150,62 @@ export const DeepMode: React.FC<DeepModeProps> = ({
     onOverrideCorrect(lastAttemptId);
   };
 
+  const unlockNext = () => setHintsUsed((c) => Math.min(3, c + 1));
+  const collapsed = stemCollapsed && !isWide;
+
   return (
-    <div className="deep-workspace">
-      <section className="deep-stem-card">
-        <div
-          className="deep-stem-header"
-          onClick={() => setStemCollapsed((v) => !v)}
-          role="button"
-          tabIndex={0}
-        >
-          <span className="badge module">{current.module}</span>
-          <span className="badge">{current.knowledge_point}</span>
-          <span className="badge counter">
-            {(index % questions.length) + 1}/{questions.length}
-          </span>
-          {stemCollapsed ? <ChevronDown size={18} color="#64748b" /> : <ChevronUp size={18} color="#64748b" />}
-        </div>
+    <div className={`deep-workspace ${isWide ? 'wide' : ''}`}>
+      <aside className="deep-side">
+        <section className="deep-stem-card">
+          <div
+            className="deep-stem-header"
+            onClick={() => !isWide && setStemCollapsed((v) => !v)}
+            role="button"
+            tabIndex={0}
+          >
+            <span className="badge module">{current.module}</span>
+            <span className="badge">{current.knowledge_point}</span>
+            <span className="badge counter">
+              {(index % questions.length) + 1}/{questions.length}
+            </span>
+            {!isWide &&
+              (stemCollapsed ? (
+                <ChevronDown size={18} color="#64748b" />
+              ) : (
+                <ChevronUp size={18} color="#64748b" />
+              ))}
+          </div>
+          <div className={`deep-stem-body ${collapsed ? 'collapsed' : ''}`}>
+            <MathText text={current.stem_latex} />
+          </div>
+          {isWide && <div className="deep-source">{current.source}</div>}
+        </section>
 
-        <div className={`deep-stem-body ${stemCollapsed ? 'collapsed' : ''}`}>
-          <MathText text={current.stem_latex} />
-        </div>
-      </section>
+        {isWide && (
+          <HintPanel hints={current.hints} unlockedCount={hintsUsed} onUnlockNext={unlockNext} />
+        )}
 
-      {errorMsg && <div className="toast-banner err">{errorMsg}</div>}
+        {errorMsg && <div className="toast-banner err">{errorMsg}</div>}
+      </aside>
 
       <div className="deep-canvas-area">
-        <div style={{ display: padTab === 'scratch' ? 'flex' : 'none', flex: 1 }}>
+        <div
+          className="deep-pad scratch-pad"
+          style={{ display: isWide || padTab === 'scratch' ? 'flex' : 'none' }}
+        >
+          {isWide && <div className="pad-label">草稿演算（不参与识别）</div>}
           <HandwritingCanvas
             ref={scratchRef}
             height="100%"
             placeholder="草稿演算纸：自由推导，不参与识别"
           />
         </div>
-        <div style={{ display: padTab === 'answer' ? 'flex' : 'none', flex: 1 }}>
+        <div className="deep-pad answer-pad" style={{ display: answerVisible ? 'flex' : 'none' }}>
+          {isWide && <div className="pad-label">最终答案（提交识别）</div>}
           <HandwritingCanvas
             ref={answerRef}
             height="100%"
-            placeholder="最终答案区：只写最终结果，供 AI 识别判分"
+            placeholder="只写最终结果，供 AI 识别判分"
             onStrokeChange={setHasAnswerStrokes}
             disabled={recognizing || grading}
           />
@@ -194,53 +213,49 @@ export const DeepMode: React.FC<DeepModeProps> = ({
       </div>
 
       <div className="deep-dock">
-        <button
-          type="button"
-          className="btn-3d neutral compact"
-          onClick={() => setHintOpen(true)}
-        >
-          <Lightbulb size={16} color="#f59e0b" />
-          提示 {hintsUsed}/3
-        </button>
+        {!isWide && (
+          <button type="button" className="btn-3d neutral compact" onClick={() => setHintOpen(true)}>
+            <Lightbulb size={16} color="#f59e0b" />
+            提示 {hintsUsed}/3
+          </button>
+        )}
 
-        <div className="pad-mode-pill">
-          <button
-            type="button"
-            className={`pad-mode-btn ${padTab === 'scratch' ? 'active' : ''}`}
-            onClick={() => setPadTab('scratch')}
-          >
-            草稿
-          </button>
-          <button
-            type="button"
-            className={`pad-mode-btn ${padTab === 'answer' ? 'active' : ''}`}
-            onClick={() => setPadTab('answer')}
-          >
-            答案
-          </button>
-        </div>
+        {!isWide && (
+          <div className="pad-mode-pill">
+            <button
+              type="button"
+              className={`pad-mode-btn ${padTab === 'scratch' ? 'active' : ''}`}
+              onClick={() => setPadTab('scratch')}
+            >
+              草稿
+            </button>
+            <button
+              type="button"
+              className={`pad-mode-btn ${padTab === 'answer' ? 'active' : ''}`}
+              onClick={() => setPadTab('answer')}
+            >
+              答案
+            </button>
+          </div>
+        )}
 
         <button
           type="button"
           className="btn-3d primary compact"
           style={{ flex: 1 }}
           onClick={handleRecognizeFinal}
-          disabled={recognizing || (padTab === 'answer' && !hasAnswerStrokes)}
+          disabled={recognizing || (answerVisible && !hasAnswerStrokes)}
         >
           <Sparkles size={15} />
-          {recognizing
-            ? '识别中...'
-            : padTab === 'scratch'
-              ? '写最终答案'
-              : '提交识别'}
+          {recognizing ? '识别中...' : answerVisible ? '提交最终答案识别' : '写最终答案'}
         </button>
       </div>
 
       <HintSheet
-        open={hintOpen}
+        open={hintOpen && !isWide}
         hints={current.hints}
         unlockedCount={hintsUsed}
-        onUnlockNext={() => setHintsUsed((c) => Math.min(3, c + 1))}
+        onUnlockNext={unlockNext}
         onClose={() => setHintOpen(false)}
       />
 
